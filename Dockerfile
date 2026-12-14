@@ -3,7 +3,7 @@ FROM nvidia/cuda:13.0.0-devel-ubuntu24.04
 COPY --from=ghcr.io/astral-sh/uv:0.9.10 /uv /usr/local/bin/uv
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential ca-certificates \
+    && apt-get install -y --no-install-recommends build-essential ca-certificates git \
     && rm -rf /var/lib/apt/lists/*
 
 ENV UV_PYTHON_INSTALL_DIR=/opt/python
