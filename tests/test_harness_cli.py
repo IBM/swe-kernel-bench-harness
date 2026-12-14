@@ -1,5 +1,6 @@
 """Public commands time explicit task files and report their saved measurements."""
 
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -7,6 +8,7 @@ import subprocess
 import sys
 
 import pytest
+import yaml
 
 from swe_kernel_bench import Task
 from swe_kernel_bench_harness.benchmark_result import EvaluationRecorder
@@ -210,6 +212,57 @@ def test_report_preserves_correctness_and_reproduction_policy(
     else:
         assert "Speedup vs source: unavailable" in output
         assert "Speedup vs gold: unavailable" in output
+
+
+def save_excluded_result(saved_result: EvaluationRecorder, results_directory: Path) -> Path:
+    results_directory.mkdir(parents=True, exist_ok=True)
+    solution_file = results_directory / "solution.py"
+    solution_file.write_text("def solution_impl(value):\n    return value\n")
+    (results_directory / "meta.yaml").write_text(yaml.safe_dump({"timing_exclusion": {
+        "reason": "private_stream",
+        "solution_sha256": hashlib.sha256(solution_file.read_bytes()).hexdigest(),
+    }}))
+    result_file = results_directory / "result.json"
+    saved_result.save(result_file)
+    return result_file
+
+
+@pytest.mark.parametrize("result_directory", ["solutions/example", "exported-example"])
+def test_report_preserves_adjacent_timing_exclusion_in_any_directory(
+    saved_result: EvaluationRecorder, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture, result_directory: str,
+):
+    result_file = save_excluded_result(saved_result, tmp_path / result_directory)
+    monkeypatch.setattr(sys, "argv", ["skb", "report", str(result_file)])
+
+    assert HarnessCli.main() == 0
+
+    output = capsys.readouterr().out
+    assert "Correct: yes" in output
+    assert "Speedup vs source: unavailable" in output
+    assert "Speedup vs gold: unavailable" in output
+    assert "Gold reproduced: unavailable" in output
+    assert "Timing excluded: private_stream" in output
+
+
+@pytest.mark.parametrize("solution_contents", [None, "def solution_impl(value):\n    return value + 1\n"])
+def test_report_rejects_exclusion_without_the_matching_solution(
+    saved_result: EvaluationRecorder, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture, solution_contents: str | None,
+):
+    result_file = save_excluded_result(saved_result, tmp_path)
+    solution_file = tmp_path / "solution.py"
+    if solution_contents is None:
+        solution_file.unlink()
+    else:
+        solution_file.write_text(solution_contents)
+    monkeypatch.setattr(sys, "argv", ["skb", "report", str(result_file)])
+
+    with pytest.raises(SystemExit) as exit_info:
+        HarnessCli.main()
+
+    assert exit_info.value.code == 1
+    assert "Timing exclusion solution hash changed" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("source_type,source_baseline,expected_speedup", [
