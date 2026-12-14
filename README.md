@@ -40,6 +40,11 @@ records `results.json`. Gold is timed against the source; solution evaluation
 compares the solution with gold in a paired run. Reporting uses the shared
 correctness and scoring rules.
 
+Programmatic callers use `SoloEvaluation` or `PairedEvaluation` to load, append
+and save benchmark histories. `add_driver_run(raw_result, metadata)` records a
+worker result, and `save(path)` writes it at the existing timing precision.
+Undeclared diagnostic fields survive loading and saving alongside typed measurements.
+
 `skb check-layouts --help` describes the optional CPU check for tasks with declared
 output layouts. This checks output structure, without establishing numerical
 correctness or GPU performance.

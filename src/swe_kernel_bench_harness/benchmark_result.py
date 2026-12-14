@@ -1,4 +1,4 @@
-"""EvaluationRecorder — owns reading and writing of benchmark result files.
+"""Typed evaluations own reading, appending and writing benchmark histories.
 
 The on-disk shape is {entry, impl, runs[]}.
 """
@@ -14,13 +14,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import ClassVar, Literal
+from typing import ClassVar, Generic, Literal, TypeVar, cast
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
 from swe_kernel_bench.task_evaluation import (
-    TimingStats as TimingStats,
-    WorkloadBase, SoloWorkload as SoloWorkload, RunBase, SoloRun as SoloRun, TaskEvaluation,
+    MemoryStats as TaskMemoryStats, TimingStats as TaskTimingStats,
+    WorkloadBase, SoloWorkload as TaskSoloWorkload, RunBase, SoloRun as TaskSoloRun, TaskEvaluation,
 )
 
 from swe_kernel_bench_harness.bench_utils import (
@@ -38,6 +38,34 @@ from swe_kernel_bench_harness.harness_config import REPRODUCTION_THRESHOLD, SOUR
 
 
 TIMING_SIG_FIGS = 5
+
+
+class MemoryStats(TaskMemoryStats):
+    """Recorded peak-memory measurements, including undeclared diagnostics."""
+
+    model_config = ConfigDict(extra="allow")
+
+
+class TimingStats(TaskTimingStats):
+    """Recorded timing measurements, including undeclared diagnostics."""
+
+    model_config = ConfigDict(extra="allow")
+    memory: MemoryStats | None = None
+
+
+class SoloWorkload(TaskSoloWorkload):
+    """A solo workload whose complete stored record survives saving."""
+
+    model_config = ConfigDict(extra="allow")
+    source_baseline_stats: dict[str, TimingStats] = Field(default_factory=dict)
+    target_stats: TimingStats | None = None
+
+
+class SoloRun(TaskSoloRun):
+    """A solo run whose complete stored record survives saving."""
+
+    model_config = ConfigDict(extra="allow")
+    workloads: list[SoloWorkload] = Field(default_factory=list)
 
 
 def _round_sig(value: float, sig: int = TIMING_SIG_FIGS) -> float:
@@ -161,15 +189,11 @@ def source_option_spread_summary(workloads: Sequence[WorkloadBase]) -> SourceOpt
     )
 
 
-# ---------------------------------------------------------------------------
-# Pydantic READ models — the schema for the two result shapes (solo target.json /
-# paired solution.json). Read/analysis only: extra="ignore" drops unknown fields,
-# so the write/append path (EvaluationRecorder, below) must stay dict-based or saving
-# would silently strip fields these models don't declare.
-# ---------------------------------------------------------------------------
-
 class PairedWorkload(WorkloadBase):
     """Gold and solution workload row, from solution.json."""
+
+    model_config = ConfigDict(extra="allow")
+    source_baseline_stats: dict[str, TimingStats] = Field(default_factory=dict)
 
     target_ms: float | None = None
     solution_ms: float | None = None
@@ -216,6 +240,7 @@ class PairedWorkload(WorkloadBase):
 
 
 class PairedRun(RunBase):
+    model_config = ConfigDict(extra="allow")
     workloads: list[PairedWorkload] = Field(default_factory=list)
 
     def mean_solution_speedup(self, mode: str = SOURCE_BASELINE) -> float | None:
@@ -230,7 +255,7 @@ def target_speedup(workload: SoloWorkload | PairedWorkload,
 
 
 def _verified_target_speedup(workload: SoloWorkload | PairedWorkload, mode: str) -> float | None:
-    correct = workload.correct if isinstance(workload, SoloWorkload) else workload.target_correct
+    correct = workload.correct if isinstance(workload, TaskSoloWorkload) else workload.target_correct
     speedup = target_speedup(workload, mode)
     return speedup if correct is True and speedup and speedup > 0 else None
 
@@ -257,220 +282,37 @@ def target_speedup_spread(run: SoloRun, mode: str = SOURCE_BASELINE) -> dict | N
     return spread(_target_speedups(run, mode))
 
 
-class SoloEvaluation(BaseModel):
-    """One optimized implementation benchmarked against source baselines."""
+RunType = TypeVar("RunType", bound=RunBase)
+EvaluationType = TypeVar("EvaluationType", bound="EvaluationHistory")
 
-    PUBLIC_SOURCE_OPTIONS: ClassVar[set[str]] = {
-        "direct", "eager", "compile_default", "compile_max_autotune",
-        "compile_max_autotune_no_cudagraphs",
-    }
-    PUBLIC_WORKLOAD_FIELDS: ClassVar[set[str]] = {
-        "workload", "source_baseline_ms", "target_ms", "passed", "n_correctness_trials",
-        "max_abs_error", "mean_abs_error", "atol", "rtol", "source_outcome", "target_outcome",
-        "target_correctness_basis", "inputs_oom", "inputs_uncomparable", "inputs_deterministic",
-    }
 
-    PUBLIC_ENVIRONMENT_FIELDS: ClassVar[set[str]] = {"python", "torch", "triton", "cuda"}
+class EvaluationHistory(BaseModel, Generic[RunType]):
+    """Stored run history shared by solo and paired evaluations.
 
-    model_config = ConfigDict(extra="ignore")
+    Undeclared fields must survive loading and appending: diagnostics and provenance
+    are part of the saved evidence even when scoring does not interpret them.
+    """
+
+    model_config = ConfigDict(extra="allow")
     entry: str
     impl: str
-    runs: list[SoloRun] = Field(default_factory=list)
-
-    @staticmethod
-    def _numeric_fields(values: dict, fields: set[str]) -> dict:
-        public_numbers = {}
-        for field, value in values.items():
-            if field not in fields:
-                continue
-            if value is not None and (type(value) not in (int, float) or not math.isfinite(value)):
-                raise ValueError(f"Reference result {field} must be a finite number or null")
-            public_numbers[field] = value
-        return public_numbers
-
-    @staticmethod
-    def _public_timing_stats(statistics: TimingStats) -> TimingStats:
-        return TimingStats.model_validate(statistics.model_dump(exclude={"error"}, exclude_unset=True))
+    runs: list[RunType] = Field(default_factory=list)
+    _run_type: ClassVar[type[RunBase]]
 
     @classmethod
-    def public_workload(cls, workload: SoloWorkload, baseline_mode: str) -> SoloWorkload:
-        """Copy the scoring baseline and gold measurements without operational diagnostics."""
-        public_workload = workload.model_dump(include=cls.PUBLIC_WORKLOAD_FIELDS, exclude_unset=True)
-        if workload.inputs_variance_check_error is not None:
-            public_workload["inputs_variance_check_error"] = (
-                "OutOfMemoryError: input variance check ran out of memory")
-        cls._numeric_fields(
-            public_workload, {"target_ms", "max_abs_error", "mean_abs_error", "atol", "rtol",
-                              "n_correctness_trials"},
-        )
-        for field in ("source_outcome", "target_outcome"):
-            if public_workload.get(field) not in (
-                None, OUTCOME_RAN, OUTCOME_OOM, OUTCOME_FAULTED, OUTCOME_NOT_ATTEMPTED,
-            ):
-                raise ValueError(f"Reference result {field} has an unknown outcome")
-        if public_workload.get("target_correctness_basis") not in (None, "source_comparable_workloads"):
-            raise ValueError("Reference result has an unknown correctness basis")
-        if workload.source_baseline_ms.keys() - cls.PUBLIC_SOURCE_OPTIONS:
-            raise ValueError("Reference result has unknown source baseline options")
-        source_baseline_ms = cls._numeric_fields(
-            workload.source_baseline_ms, cls.PUBLIC_SOURCE_OPTIONS,
-        )
-        _, selected_option = resolve_baseline_ms(source_baseline_ms, baseline_mode)
-        public_workload["source_baseline_ms"] = {
-            option: milliseconds for option, milliseconds in source_baseline_ms.items()
-            if option == selected_option
-        }
-        if workload.source_baseline_stats:
-            public_workload["source_baseline_stats"] = {
-                option: cls._public_timing_stats(statistics)
-                for option, statistics in workload.source_baseline_stats.items()
-                if option in public_workload["source_baseline_ms"]
-            }
-        if workload.target_stats is not None:
-            target_statistics = cls._public_timing_stats(workload.target_stats)
-            if target_statistics.model_fields_set:
-                public_workload["target_stats"] = target_statistics
-        return SoloWorkload.model_validate(public_workload)
-
-    @classmethod
-    def from_json_bytes(cls, json_bytes: bytes) -> SoloEvaluation:
-        """Read captured solo measurements in the recorded history format."""
+    def from_json_bytes(cls: type[EvaluationType], json_bytes: bytes) -> EvaluationType:
         return cls.model_validate(json.loads(json_bytes))
 
     @classmethod
-    def load(cls, path: str | Path) -> SoloEvaluation:
-        """Read one implementation's recorded solo runs without rewriting the file."""
+    def load(cls: type[EvaluationType], path: str | Path) -> EvaluationType:
         return cls.from_json_bytes(Path(path).read_bytes())
 
-    def latest(self, gpu_token: str | None = None) -> SoloRun | None:
-        """Most recent run, or the most recent whose device maps to `gpu_token`.
-
-        target.json accumulates gold runs across every GPU an entry was benchmarked on, so a
-        per-GPU reader must filter by token rather than take the tail — the tail may be another
-        GPU's run."""
-        runs = self.runs if gpu_token is None else [run for run in self.runs
-                                                  if gpu_token_from_device(run.gpu) == gpu_token]
-        return runs[-1] if runs else None
-
-    def to_public(self, gpu: str, baseline_mode: str) -> TaskEvaluation:
-        """Prepare a verified target reference using the caller's source-baseline policy."""
-        if self.impl != "target":
-            raise ValueError(f"Task {self.entry}: publication requires a target evaluation")
-        reference_run = self.latest(gpu)
-        if reference_run is None:
-            raise ValueError(f"Task {self.entry}: no reference run on {gpu}")
-        run_metadata = reference_run.metadata
-        if ("status" not in reference_run.model_fields_set or not reference_run.succeeded
-                or run_metadata.get("mode") != "full"):
-            raise ValueError(f"Task {self.entry}: latest {gpu} reference run must be full and successful")
-        if not measured_workloads(reference_run, baseline_mode):
-            raise ValueError(f"Task {self.entry}: reference run has no verified source-versus-gold timings")
-        for label, expected in (("entry", self.entry), ("impl", "target")):
-            if label in run_metadata and run_metadata[label] != expected:
-                raise ValueError(f"Task {self.entry}: reference run {label} does not match the task")
-        if (not reference_run.infra_fingerprint or
-                not re.fullmatch(r"[0-9a-f]{16}", reference_run.infra_fingerprint)):
-            raise ValueError(f"Task {self.entry}: reference run requires a harness fingerprint")
-        if not reference_run.timestamp or datetime.fromisoformat(reference_run.timestamp).tzinfo is None:
-            raise ValueError(f"Task {self.entry}: reference run requires a timestamp with timezone")
-        environment = run_metadata.get("environment")
-        if not isinstance(environment, dict) or any(
-            not isinstance(environment.get(package), str) or not environment[package]
-            for package in ("python", "torch", "cuda")
-        ):
-            raise ValueError(f"Task {self.entry}: reference run requires Python, PyTorch and CUDA versions")
-        public_metadata = {
-            "entry": self.entry, "impl": "target", "mode": "full", "gpu": reference_run.gpu,
-            "environment": {package: version for package, version in environment.items()
-                            if package in self.PUBLIC_ENVIRONMENT_FIELDS and isinstance(version, str)},
-        }
-        public_run = SoloRun(
-            status="success", timestamp=reference_run.timestamp,
-            infra_fingerprint=reference_run.infra_fingerprint, metadata=public_metadata,
-            workloads=[self.public_workload(workload, baseline_mode) for workload in reference_run.workloads],
-        )
-        return TaskEvaluation(entry=self.entry, impl="target", runs=[public_run])
-
-
-class PairedEvaluation(BaseModel):
-    """A solution.json file: paired target/solution runs."""
-
-    model_config = ConfigDict(extra="ignore")
-    entry: str
-    impl: str
-    runs: list[PairedRun] = Field(default_factory=list)
-
-    @classmethod
-    def load(cls, path: str | Path) -> PairedEvaluation:
-        """Load and validate a paired solution history."""
-        data = _read_result_data(path)
-        if data.get("impl") != "solution":
-            raise ValueError(f"Expected a paired solution result: {path}")
-        return cls.model_validate(data)
-
-    def latest(self) -> PairedRun | None:
+    def latest(self) -> RunType | None:
         return self.runs[-1] if self.runs else None
 
-
-def _read_result_data(path: str | Path) -> dict:
-    return json.loads(Path(path).read_text())
-
-
-def load_result(path: str | Path) -> SoloEvaluation | PairedEvaluation:
-    """Load + validate a results file into the typed model for its mode: impl=='solution'
-    -> PairedEvaluation, else SoloEvaluation."""
-    data = _read_result_data(path)
-    model = PairedEvaluation if data.get("impl") == "solution" else SoloEvaluation
-    return model.model_validate(data)
-
-
-def paired_correctness(workloads) -> tuple[bool | None, bool | None]:
-    """Gold's verified verdict and the solution's verdict on all gold-accepted workloads."""
-    if not workloads:
-        return None, None
-    gold_correct = all_verified(workload.target_correct for workload in workloads)
-    solution_correct = solution_correctness_on_gold_workloads(
-        (workload.target_correct, workload.solution_correct, workload.solution_outcome)
-        for workload in workloads
-    )
-    return gold_correct, solution_correct
-
-
-def solution_vs_gold_speedup_variant(workloads) -> float | None:
-    """Geomean over a variant's workloads of the per-workload solution_vs_gold_speedup
-    (gold_ms / solution_ms; gold_ms is the workload's `target_ms` on disk). 1.0 = matches gold
-    speed, <1 = slower than gold. Geomean, not arithmetic mean, matches the gate's per-workload
-    aggregation (mean_target_speedup) and is the baseline-invariant summary for ratios. None if no
-    workload has both verified-correct participants and both times."""
-    return geomean([w.target_ms / w.solution_ms  # solution_vs_gold_speedup, per workload
-                    for w in workloads
-                    if w.target_correct is True and w.solution_correct is True
-                    and w.target_ms and w.solution_ms])
-
-
-class EvaluationRecorder:
-    def __init__(self, entry: str, impl: str, runs: list[dict] | None = None):
-        self.entry = entry
-        self.impl = impl
-        self.runs: list[dict] = runs or []
-
-    @classmethod
-    def from_evaluation(cls, evaluation: TaskEvaluation | SoloEvaluation) -> EvaluationRecorder:
-        """Serialize a prepared typed evaluation using the existing recording precision."""
-        return cls(evaluation.entry, evaluation.impl,
-                   [run.model_dump(exclude_unset=True) for run in evaluation.runs])
-
-    @classmethod
-    def load(cls, path: Path) -> EvaluationRecorder:
-        """Load the recorded {entry, impl, runs} history without dropping raw fields."""
-        with open(path) as file_handle:
-            data = json.load(file_handle)
-
-        return cls(entry=data["entry"], impl=data["impl"], runs=data["runs"])
-
-    def add_run(self, run: dict) -> None:
-        run = _ensure_timestamp(run)
-        self.runs.append(run)
+    def add_run(self, run: RunType | dict) -> None:
+        record = run.model_dump(exclude_unset=True) if isinstance(run, RunBase) else run
+        self.runs.append(cast(RunType, self._run_type.model_validate(_ensure_timestamp(record))))
 
     def add_driver_run(self, raw_result: dict, metadata: dict) -> None:
         """Append a driver's results.json with the caller's run metadata."""
@@ -543,13 +385,202 @@ class EvaluationRecorder:
         path.write_bytes(self.to_json_bytes())
 
     def to_json_bytes(self) -> bytes:
-        """Serialize a result with the same precision used for recorded timings."""
-        data = {
-            "entry": self.entry,
-            "impl": self.impl,
-            "runs": _round_floats(self.runs),  # trim float64 noise to meaningful precision
+        return evaluation_json_bytes(self)
+
+
+class SoloEvaluation(EvaluationHistory[SoloRun]):
+    """One optimized implementation benchmarked against source baselines."""
+
+    PUBLIC_SOURCE_OPTIONS: ClassVar[set[str]] = {
+        "direct", "eager", "compile_default", "compile_max_autotune",
+        "compile_max_autotune_no_cudagraphs",
+    }
+    PUBLIC_WORKLOAD_FIELDS: ClassVar[set[str]] = {
+        "workload", "source_baseline_ms", "target_ms", "passed", "n_correctness_trials",
+        "max_abs_error", "mean_abs_error", "atol", "rtol", "source_outcome", "target_outcome",
+        "target_correctness_basis", "inputs_oom", "inputs_uncomparable", "inputs_deterministic",
+    }
+
+    PUBLIC_ENVIRONMENT_FIELDS: ClassVar[set[str]] = {"python", "torch", "triton", "cuda"}
+
+    _run_type = SoloRun
+
+    @staticmethod
+    def _numeric_fields(values: dict, fields: set[str]) -> dict:
+        public_numbers = {}
+        for field, value in values.items():
+            if field not in fields:
+                continue
+            if value is not None and (type(value) not in (int, float) or not math.isfinite(value)):
+                raise ValueError(f"Reference result {field} must be a finite number or null")
+            public_numbers[field] = value
+        return public_numbers
+
+    @staticmethod
+    def _public_timing_stats(statistics: TimingStats) -> TimingStats:
+        public_statistics = statistics.model_dump(
+            include=set(TaskTimingStats.model_fields) - {"error"}, exclude_unset=True,
+        )
+        if statistics.memory is not None:
+            public_statistics["memory"] = statistics.memory.model_dump(
+                include=set(TaskMemoryStats.model_fields), exclude_unset=True,
+            )
+        return TimingStats.model_validate(public_statistics)
+
+    @classmethod
+    def public_workload(cls, workload: SoloWorkload, baseline_mode: str) -> SoloWorkload:
+        """Copy the scoring baseline and gold measurements without operational diagnostics."""
+        public_workload = workload.model_dump(include=cls.PUBLIC_WORKLOAD_FIELDS, exclude_unset=True)
+        if workload.inputs_variance_check_error is not None:
+            public_workload["inputs_variance_check_error"] = (
+                "OutOfMemoryError: input variance check ran out of memory")
+        cls._numeric_fields(
+            public_workload, {"target_ms", "max_abs_error", "mean_abs_error", "atol", "rtol",
+                              "n_correctness_trials"},
+        )
+        for field in ("source_outcome", "target_outcome"):
+            if public_workload.get(field) not in (
+                None, OUTCOME_RAN, OUTCOME_OOM, OUTCOME_FAULTED, OUTCOME_NOT_ATTEMPTED,
+            ):
+                raise ValueError(f"Reference result {field} has an unknown outcome")
+        if public_workload.get("target_correctness_basis") not in (None, "source_comparable_workloads"):
+            raise ValueError("Reference result has an unknown correctness basis")
+        if workload.source_baseline_ms.keys() - cls.PUBLIC_SOURCE_OPTIONS:
+            raise ValueError("Reference result has unknown source baseline options")
+        source_baseline_ms = cls._numeric_fields(
+            workload.source_baseline_ms, cls.PUBLIC_SOURCE_OPTIONS,
+        )
+        _, selected_option = resolve_baseline_ms(source_baseline_ms, baseline_mode)
+        public_workload["source_baseline_ms"] = {
+            option: milliseconds for option, milliseconds in source_baseline_ms.items()
+            if option == selected_option
         }
-        return json.dumps(data, indent=2).encode()
+        if workload.source_baseline_stats:
+            public_workload["source_baseline_stats"] = {
+                option: cls._public_timing_stats(statistics)
+                for option, statistics in workload.source_baseline_stats.items()
+                if option in public_workload["source_baseline_ms"]
+            }
+        if workload.target_stats is not None:
+            target_statistics = cls._public_timing_stats(workload.target_stats)
+            if target_statistics.model_fields_set:
+                public_workload["target_stats"] = target_statistics
+        return SoloWorkload.model_validate(public_workload)
+
+    def latest(self, gpu_token: str | None = None) -> SoloRun | None:
+        """Most recent run, or the most recent whose device maps to `gpu_token`.
+
+        target.json accumulates gold runs across every GPU an entry was benchmarked on, so a
+        per-GPU reader must filter by token rather than take the tail — the tail may be another
+        GPU's run."""
+        runs = self.runs if gpu_token is None else [run for run in self.runs
+                                                  if gpu_token_from_device(run.gpu) == gpu_token]
+        return runs[-1] if runs else None
+
+    def to_public(self, gpu: str, baseline_mode: str) -> TaskEvaluation:
+        """Prepare a verified target reference using the caller's source-baseline policy."""
+        if self.impl != "target":
+            raise ValueError(f"Task {self.entry}: publication requires a target evaluation")
+        reference_run = self.latest(gpu)
+        if reference_run is None:
+            raise ValueError(f"Task {self.entry}: no reference run on {gpu}")
+        run_metadata = reference_run.metadata
+        if ("status" not in reference_run.model_fields_set or not reference_run.succeeded
+                or run_metadata.get("mode") != "full"):
+            raise ValueError(f"Task {self.entry}: latest {gpu} reference run must be full and successful")
+        if not measured_workloads(reference_run, baseline_mode):
+            raise ValueError(f"Task {self.entry}: reference run has no verified source-versus-gold timings")
+        for label, expected in (("entry", self.entry), ("impl", "target")):
+            if label in run_metadata and run_metadata[label] != expected:
+                raise ValueError(f"Task {self.entry}: reference run {label} does not match the task")
+        if (not reference_run.infra_fingerprint or
+                not re.fullmatch(r"[0-9a-f]{16}", reference_run.infra_fingerprint)):
+            raise ValueError(f"Task {self.entry}: reference run requires a harness fingerprint")
+        if not reference_run.timestamp or datetime.fromisoformat(reference_run.timestamp).tzinfo is None:
+            raise ValueError(f"Task {self.entry}: reference run requires a timestamp with timezone")
+        environment = run_metadata.get("environment")
+        if not isinstance(environment, dict) or any(
+            not isinstance(environment.get(package), str) or not environment[package]
+            for package in ("python", "torch", "cuda")
+        ):
+            raise ValueError(f"Task {self.entry}: reference run requires Python, PyTorch and CUDA versions")
+        public_metadata = {
+            "entry": self.entry, "impl": "target", "mode": "full", "gpu": reference_run.gpu,
+            "environment": {package: version for package, version in environment.items()
+                            if package in self.PUBLIC_ENVIRONMENT_FIELDS and isinstance(version, str)},
+        }
+        public_run = SoloRun(
+            status="success", timestamp=reference_run.timestamp,
+            infra_fingerprint=reference_run.infra_fingerprint, metadata=public_metadata,
+            workloads=[self.public_workload(workload, baseline_mode) for workload in reference_run.workloads],
+        )
+        return TaskEvaluation(entry=self.entry, impl="target", runs=[public_run])
+
+
+class PairedEvaluation(EvaluationHistory[PairedRun]):
+    """A solution.json file: paired target/solution runs."""
+
+    _run_type = PairedRun
+
+    @classmethod
+    def load(cls, path: str | Path) -> PairedEvaluation:
+        """Load and validate a paired solution history."""
+        data = _read_result_data(path)
+        if data.get("impl") != "solution":
+            raise ValueError(f"Expected a paired solution result: {path}")
+        return cls.model_validate(data)
+
+
+def evaluation_json_bytes(evaluation: EvaluationHistory | TaskEvaluation | dict) -> bytes:
+    """Serialize a history at recording precision.
+
+    Raw records are accepted for hashing selected historical artifacts, whose field
+    order is part of their recorded identity. Typed histories retain all extra fields.
+    """
+    if isinstance(evaluation, dict):
+        data = dict(evaluation)
+    else:
+        data = evaluation.model_dump(exclude_unset=True)
+        data["runs"] = [run.model_dump(exclude_unset=True) for run in evaluation.runs]
+    data["runs"] = _round_floats(data["runs"])
+    return json.dumps(data, indent=2).encode()
+
+
+def _read_result_data(path: str | Path) -> dict:
+    return json.loads(Path(path).read_text())
+
+
+def load_result(path: str | Path) -> SoloEvaluation | PairedEvaluation:
+    """Load + validate a results file into the typed model for its mode: impl=='solution'
+    -> PairedEvaluation, else SoloEvaluation."""
+    data = _read_result_data(path)
+    model = PairedEvaluation if data.get("impl") == "solution" else SoloEvaluation
+    return model.model_validate(data)
+
+
+def paired_correctness(workloads) -> tuple[bool | None, bool | None]:
+    """Gold's verified verdict and the solution's verdict on all gold-accepted workloads."""
+    if not workloads:
+        return None, None
+    gold_correct = all_verified(workload.target_correct for workload in workloads)
+    solution_correct = solution_correctness_on_gold_workloads(
+        (workload.target_correct, workload.solution_correct, workload.solution_outcome)
+        for workload in workloads
+    )
+    return gold_correct, solution_correct
+
+
+def solution_vs_gold_speedup_variant(workloads) -> float | None:
+    """Geomean over a variant's workloads of the per-workload solution_vs_gold_speedup
+    (gold_ms / solution_ms; gold_ms is the workload's `target_ms` on disk). 1.0 = matches gold
+    speed, <1 = slower than gold. Geomean, not arithmetic mean, matches the gate's per-workload
+    aggregation (mean_target_speedup) and is the baseline-invariant summary for ratios. None if no
+    workload has both verified-correct participants and both times."""
+    return geomean([w.target_ms / w.solution_ms  # solution_vs_gold_speedup, per workload
+                    for w in workloads
+                    if w.target_correct is True and w.solution_correct is True
+                    and w.target_ms and w.solution_ms])
+
 
 
 def _ensure_timestamp(run: dict) -> dict:

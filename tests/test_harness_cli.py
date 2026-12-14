@@ -11,7 +11,10 @@ import pytest
 import yaml
 
 from swe_kernel_bench import Task
-from swe_kernel_bench_harness.benchmark_result import EvaluationRecorder
+from swe_kernel_bench_harness.benchmark_result import (
+    PairedEvaluation,
+    load_result,
+)
 from swe_kernel_bench_harness.cli import HarnessCli
 from swe_kernel_bench_harness.gpu_runner import BenchmarkJob, GpuJobRunner, LocalGpuRunner
 from swe_kernel_bench_harness import gpu_runner as gpu_runner
@@ -26,8 +29,8 @@ def no_cluster_configuration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture
-def saved_result() -> EvaluationRecorder:
-    return EvaluationRecorder("owner_repo/42/e0", "solution", [{
+def saved_result() -> PairedEvaluation:
+    return PairedEvaluation(entry="owner_repo/42/e0", impl="solution", runs=[{
         "status": "success",
         "metadata": {
             "gpu": "NVIDIA H100", "source_type": "pytorch",
@@ -45,7 +48,7 @@ def saved_result() -> EvaluationRecorder:
     ("time-solution", "solution", True), ("time-gold", "target", False),
 ])
 def test_time_commands_save_results_from_explicit_task(
-    task: Task, saved_result: EvaluationRecorder, tmp_path: Path,
+    task: Task, saved_result: PairedEvaluation, tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture,
     command: str, implementation: str, quick: bool,
 ):
@@ -64,7 +67,7 @@ def test_time_commands_save_results_from_explicit_task(
         results_file.write_text(json.dumps({
             "entry_name": str(job.task.id), "status": "success",
             "device": "NVIDIA H100", "infra_fingerprint": "driver-fingerprint",
-            "benchmarks": saved_result.runs[0]["workloads"],
+            "benchmarks": [workload.model_dump(exclude_unset=True) for workload in saved_result.runs[0].workloads],
         }))
         return results_file
 
@@ -88,15 +91,15 @@ def test_time_commands_save_results_from_explicit_task(
     assert job.source_baseline == SOURCE_BASELINE
     assert job.solution_file == (solution_file if implementation == "solution" else None)
     result_file = tmp_path / "results" / "results.json"
-    result = EvaluationRecorder.load(result_file)
+    result = load_result(result_file)
     assert result.entry == str(task.id)
     assert result.impl == implementation
     run, = result.runs
-    assert run["status"] == "success"
-    assert run["infra_fingerprint"] == "driver-fingerprint"
-    assert run["metadata"]["gpu"] == "NVIDIA H100"
-    assert run["metadata"]["source_type"] == "pytorch"
-    assert run["metadata"]["source_baseline"] == SOURCE_BASELINE
+    assert run.status == "success"
+    assert run.infra_fingerprint == "driver-fingerprint"
+    assert run.metadata["gpu"] == "NVIDIA H100"
+    assert run.metadata["source_type"] == "pytorch"
+    assert run.metadata["source_baseline"] == SOURCE_BASELINE
     assert f"Results: {result_file}" in capsys.readouterr().out
 
 
@@ -116,9 +119,9 @@ def test_time_then_report_uses_real_staged_subprocess(
     ])
 
     assert HarnessCli.main() == 0
-    result = EvaluationRecorder.load(result_file)
-    assert result.runs[0]["workloads"][0]["solution_value"] == 14
-    assert len(result.runs[0]["workloads"]) == 1
+    result = load_result(result_file)
+    assert result.runs[0].workloads[0].solution_value == 14
+    assert len(result.runs[0].workloads) == 1
     capsys.readouterr()
     monkeypatch.setattr(sys, "argv", ["skb", "report", str(result_file)])
 
@@ -187,11 +190,11 @@ def test_time_does_not_fall_back_when_the_selected_runner_fails(
     (True, "yes", "yes"), (False, "no", "no"), (None, "unverified", "no"),
 ])
 def test_report_preserves_correctness_and_reproduction_policy(
-    saved_result: EvaluationRecorder, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    saved_result: PairedEvaluation, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture, solution_correct: bool | None,
     correct_label: str, reproduced_label: str,
 ):
-    saved_result.runs[0]["workloads"][0]["solution_passed"] = solution_correct
+    saved_result.runs[0].workloads[0].solution_passed = solution_correct
     result_file = tmp_path / "results.json"
     saved_result.save(result_file)
     monkeypatch.setattr(sys, "argv", ["skb", "report", str(result_file)])
@@ -214,7 +217,7 @@ def test_report_preserves_correctness_and_reproduction_policy(
         assert "Speedup vs gold: unavailable" in output
 
 
-def save_excluded_result(saved_result: EvaluationRecorder, results_directory: Path) -> Path:
+def save_excluded_result(saved_result: PairedEvaluation, results_directory: Path) -> Path:
     results_directory.mkdir(parents=True, exist_ok=True)
     solution_file = results_directory / "solution.py"
     solution_file.write_text("def solution_impl(value):\n    return value\n")
@@ -229,7 +232,7 @@ def save_excluded_result(saved_result: EvaluationRecorder, results_directory: Pa
 
 @pytest.mark.parametrize("result_directory", ["solutions/example", "exported-example"])
 def test_report_preserves_adjacent_timing_exclusion_in_any_directory(
-    saved_result: EvaluationRecorder, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    saved_result: PairedEvaluation, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture, result_directory: str,
 ):
     result_file = save_excluded_result(saved_result, tmp_path / result_directory)
@@ -247,7 +250,7 @@ def test_report_preserves_adjacent_timing_exclusion_in_any_directory(
 
 @pytest.mark.parametrize("solution_contents", [None, "def solution_impl(value):\n    return value + 1\n"])
 def test_report_rejects_exclusion_without_the_matching_solution(
-    saved_result: EvaluationRecorder, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    saved_result: PairedEvaluation, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture, solution_contents: str | None,
 ):
     result_file = save_excluded_result(saved_result, tmp_path)
@@ -270,11 +273,11 @@ def test_report_rejects_exclusion_without_the_matching_solution(
     ("cuda", "compile_default", 4),
 ])
 def test_report_applies_saved_baseline_and_source_type(
-    saved_result: EvaluationRecorder, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    saved_result: PairedEvaluation, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture, source_type: str, source_baseline: str,
     expected_speedup: int,
 ):
-    saved_result.runs[0]["metadata"].update({
+    saved_result.runs[0].metadata.update({
         "source_type": source_type, "source_baseline": source_baseline,
     })
     result_file = tmp_path / "results.json"
@@ -289,7 +292,7 @@ def test_report_applies_saved_baseline_and_source_type(
 
 
 def test_report_gold_uses_solo_measurements(
-    saved_result: EvaluationRecorder, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    saved_result: PairedEvaluation, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture,
 ):
     saved_result.impl = "target"
@@ -308,10 +311,10 @@ def test_report_gold_uses_solo_measurements(
 
 
 def test_report_does_not_call_a_slower_correct_solution_reproduced(
-    saved_result: EvaluationRecorder, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    saved_result: PairedEvaluation, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture,
 ):
-    saved_result.runs[0]["workloads"][0]["solution_ms"] = 4
+    saved_result.runs[0].workloads[0].solution_ms = 4
     result_file = tmp_path / "results.json"
     saved_result.save(result_file)
     monkeypatch.setattr(sys, "argv", ["skb", "report", str(result_file)])
@@ -336,9 +339,9 @@ def test_failed_benchmark_is_saved_and_reportable(
     ])
 
     assert HarnessCli.main() == 1
-    result = EvaluationRecorder.load(result_file)
-    assert result.runs[0]["status"] == "error"
-    assert "target could not be imported" in result.runs[0]["error"]
+    result = load_result(result_file)
+    assert result.runs[0].status == "error"
+    assert "target could not be imported" in result.runs[0].error
     capsys.readouterr()
     monkeypatch.setattr(sys, "argv", ["skb", "report", str(result_file)])
 
@@ -420,7 +423,7 @@ def test_invalid_command_arguments_are_argparse_errors(
 
 @pytest.mark.parametrize("arguments", [["--help"], ["report", "RESULTS_FILE"]])
 def test_help_and_report_work_without_private_or_gpu_packages(
-    arguments: list[str], saved_result: EvaluationRecorder, tmp_path: Path,
+    arguments: list[str], saved_result: PairedEvaluation, tmp_path: Path,
 ):
     result_file = tmp_path / "results.json"
     saved_result.save(result_file)
