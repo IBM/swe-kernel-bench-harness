@@ -3,8 +3,8 @@
 ``bench_utils.write_results`` (see tests/test_write_results.py) writes rows in which ``passed``
 is ``True``, ``False``, or ``None`` — the last meaning the workload was never verified because
 the reference ran out of memory on its shapes. ``benchmark_result``'s models are what the UI and
-``scripts/leaderboard_report.py`` read those rows through, and they are ``extra="ignore"``, so a
-field they fail to declare vanishes silently instead of raising.
+``scripts/leaderboard_report.py`` read those rows through. Typed histories preserve extra fields
+so saving a result cannot discard diagnostics the scorer does not interpret.
 
 The trap throughout is that ``None`` is falsy and ``all([])`` is ``True``: a reduction written
 the obvious way reports "nothing was verifiable" as a clean pass, and a ``bool()`` collapses an
@@ -22,7 +22,6 @@ from swe_kernel_bench.task_evaluation import MemoryStats
 from swe_kernel_bench_harness import benchmark_result
 from swe_kernel_bench_harness.bench_utils import all_verified, rollup_all_correct
 from swe_kernel_bench_harness.benchmark_result import (
-    EvaluationRecorder,
     PairedEvaluation,
     PairedRun,
     PairedWorkload,
@@ -49,14 +48,14 @@ def test_solo_reader_can_measure_a_target_or_solution(tmp_path, implementation):
 
     evaluation = SoloEvaluation.load(result_path)
 
-    assert benchmark_result.SoloRun is task_evaluation.SoloRun
-    assert benchmark_result.SoloWorkload is task_evaluation.SoloWorkload
-    assert type(evaluation.latest()) is task_evaluation.SoloRun
-    assert type(evaluation.latest().workloads[0]) is task_evaluation.SoloWorkload
+    assert issubclass(benchmark_result.SoloRun, task_evaluation.SoloRun)
+    assert issubclass(benchmark_result.SoloWorkload, task_evaluation.SoloWorkload)
+    assert isinstance(evaluation.latest(), task_evaluation.SoloRun)
+    assert isinstance(evaluation.latest().workloads[0], task_evaluation.SoloWorkload)
     if implementation == "target":
         task_reference = task_evaluation.TaskEvaluation.load(result_path)
-        assert type(task_reference.latest()) is type(evaluation.latest())
-        assert type(task_reference.latest().workloads[0]) is type(evaluation.latest().workloads[0])
+        assert isinstance(evaluation.latest(), type(task_reference.latest()))
+        assert isinstance(evaluation.latest().workloads[0], type(task_reference.latest().workloads[0]))
         assert task_reference.model_dump_json(exclude_unset=True) == evaluation.model_dump_json(exclude_unset=True)
 
     assert evaluation.impl == implementation
@@ -99,7 +98,7 @@ def test_paired_file_loader_rejects_a_solo_result(tmp_path):
     ("paired", None), ("solo", None), ("solo", "OutOfMemoryError: paired allocation"),
 ])
 def test_timing_provenance_survives_driver_serialization_and_typed_reads(method, paired_error):
-    result = EvaluationRecorder("example", "solution")
+    result = PairedEvaluation(entry="example", impl="solution")
     result.add_driver_run({
         "status": "success", "benchmarks": [{
             "workload": "large", "target_ms": None, "solution_ms": None,

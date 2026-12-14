@@ -10,8 +10,8 @@ import subprocess
 
 import yaml
 from swe_kernel_bench_harness.benchmark_result import (
-    EvaluationRecorder,
     PairedEvaluation,
+    SoloEvaluation,
     SolutionEvaluation,
     TimingExclusion,
     load_result,
@@ -92,7 +92,7 @@ class HarnessCli:
             raise ValueError(f"Saved solution not found: {arguments.variant}")
         saved_result = None
         if arguments.record_failures:
-            saved_result = EvaluationRecorder.load(result_file)
+            saved_result = PairedEvaluation.load(result_file)
             if saved_result.entry != str(task.id) or saved_result.impl != "solution":
                 raise ValueError("Saved result does not belong to this task's solution")
         task_hash = task.content_hash()
@@ -115,7 +115,7 @@ class HarnessCli:
             "workload_set": "quick" if job.quick else "full",
             "workload_selection": arguments.workload_names,
         })
-        result = EvaluationRecorder(str(task.id), "solution")
+        result = PairedEvaluation(entry=str(task.id), impl="solution")
         result.add_driver_run(raw_result, metadata)
         result.save(results_file)
         workloads = raw_result.get("benchmarks", [])
@@ -155,7 +155,8 @@ class HarnessCli:
         )
         results_file = GpuJobRunner.create().run(job)
         raw_result = json.loads(results_file.read_text())
-        result = EvaluationRecorder(str(task.id), implementation)
+        evaluation_type = PairedEvaluation if implementation == "solution" else SoloEvaluation
+        result = evaluation_type(entry=str(task.id), impl=implementation)
         result.add_driver_run(raw_result, self.driver_metadata(job, raw_result))
         result.save(results_file)
         print(f"Results: {results_file}")

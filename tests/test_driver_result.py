@@ -22,7 +22,7 @@ class BlockPrivateDependencies(importlib.abc.MetaPathFinder):
 
 sys.meta_path.insert(0, BlockPrivateDependencies())
 sys.path.insert(0, sys.argv[1])
-from swe_kernel_bench_harness.benchmark_result import EvaluationRecorder, load_result, mean_target_speedup
+from swe_kernel_bench_harness.benchmark_result import SoloEvaluation, load_result, mean_target_speedup
 
 metadata = {
     "entry": "owner_repo/123/e0", "impl": "target", "mode": "full",
@@ -37,12 +37,12 @@ raw_result = {
         "speedup": 2.0, "passed": True,
     }],
 }
-result = EvaluationRecorder(metadata["entry"], "target")
+result = SoloEvaluation(entry=metadata["entry"], impl="target")
 result.add_driver_run(raw_result, metadata)
-assert result.runs[0]["metadata"] == metadata
-assert result.runs[0]["timestamp"] == metadata["timestamp"]
-assert result.runs[0]["infra_fingerprint"] == "shared-infra"
-assert result.runs[0]["aggregate"]["geomean_speedup"] == 2.0
+assert result.runs[0].metadata == metadata
+assert result.runs[0].timestamp == metadata["timestamp"]
+assert result.runs[0].infra_fingerprint == "shared-infra"
+assert result.runs[0].aggregate["geomean_speedup"] == 2.0
 result_path = Path(sys.argv[2]) / "target.json"
 result.save(result_path)
 loaded_run = load_result(result_path).latest()
@@ -52,10 +52,10 @@ assert abs(mean_target_speedup(loaded_run, "direct") - 2.0) < 0.0001
 
 failed_result = {"status": "failed", "error_msg": "driver failed", "results": []}
 result.add_driver_run(failed_result, metadata)
-assert result.runs[-1]["status"] == "error"
-assert result.runs[-1]["error"] == "driver failed"
-assert result.runs[-1]["workloads"] == []
-assert result.runs[-1]["aggregate"]["all_passed"] is False
+assert result.runs[-1].status == "error"
+assert result.runs[-1].error == "driver failed"
+assert result.runs[-1].workloads == []
+assert result.runs[-1].aggregate["all_passed"] is False
 """
 
     completed = subprocess.run(
