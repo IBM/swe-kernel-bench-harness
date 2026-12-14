@@ -19,7 +19,7 @@ from typing import ClassVar, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
 from swe_kernel_bench.task_evaluation import (
-    MemoryStats as MemoryStats, TimingStats as TimingStats,
+    TimingStats as TimingStats,
     WorkloadBase, SoloWorkload as SoloWorkload, RunBase, SoloRun as SoloRun, TaskEvaluation,
 )
 
@@ -342,10 +342,6 @@ class SoloEvaluation(BaseModel):
         """Read one implementation's recorded solo runs without rewriting the file."""
         return cls.from_json_bytes(Path(path).read_bytes())
 
-    def to_json_bytes(self) -> bytes:
-        """Serialize the result using the recorded timing precision."""
-        return EvaluationRecorder.from_evaluation(self).to_json_bytes()
-
     def latest(self, gpu_token: str | None = None) -> SoloRun | None:
         """Most recent run, or the most recent whose device maps to `gpu_token`.
 
@@ -471,14 +467,6 @@ class EvaluationRecorder:
             data = json.load(file_handle)
 
         return cls(entry=data["entry"], impl=data["impl"], runs=data["runs"])
-
-    def latest_run(self) -> dict | None:
-        if not self.runs:
-            return None
-        return self.runs[-1]
-
-    def all_runs(self) -> list[dict]:
-        return self.runs
 
     def add_run(self, run: dict) -> None:
         run = _ensure_timestamp(run)

@@ -42,15 +42,13 @@ class BenchmarkJob:
     ]
 
     @staticmethod
-    def get_entry_files(entry: TaskID, solution_variant: str | None = None) -> tuple[list[str], str]:
+    def get_entry_files(entry: TaskID) -> tuple[list[str], str]:
         """Collect task helpers and shared driver files for flat job staging."""
         code_files = [
             str(filepath)
             for filepath in entry.dir.glob("*.py")
             if filepath.name != "__init__.py"
         ]
-        if solution_variant is not None:
-            code_files.append(str(entry.impl_file("solution", solution_variant)))
         code_files.extend(filepath for filepath in BenchmarkJob.shared_files if Path(filepath).exists())
         return code_files, str(Path(__file__).parent / "node_driver_wrapper.py")
 

@@ -18,10 +18,10 @@ import json
 import pytest
 
 from swe_kernel_bench import task_evaluation
+from swe_kernel_bench.task_evaluation import MemoryStats
 from swe_kernel_bench_harness import benchmark_result
 from swe_kernel_bench_harness.bench_utils import all_verified, rollup_all_correct
 from swe_kernel_bench_harness.benchmark_result import (
-    MemoryStats,
     EvaluationRecorder,
     PairedEvaluation,
     PairedRun,
