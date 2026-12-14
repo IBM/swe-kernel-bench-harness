@@ -39,7 +39,6 @@ REPRODUCTION_THRESHOLD = 1.00  # raw solution_vs_gold_speedup ratio (1.00 = matc
 # always measured against its direct timing regardless of this setting, both at read time and by
 # skipping the compile passes at measurement time (bench_utils.effective_baseline_mode).
 SOURCE_BASELINE = "compile_default"
-VALID_SOURCE_BASELINES = {"direct", "compile_default", "min_source"}
 
 # Entry `architecture` -> minimum GPU arch level required to run it.
 ENTRY_ARCH_MIN_LEVEL = {

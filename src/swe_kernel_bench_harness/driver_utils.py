@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 try:
     from swe_kernel_bench_harness.bench_utils import (
         DIRECT_BASELINE, OUTCOME_FAULTED, OUTCOME_NOT_ATTEMPTED, OUTCOME_OOM, OUTCOME_RAN,
-        all_verified, benchmark_solo, benchmark_paired, check_correctness, clone_args,
+        benchmark_solo, benchmark_paired, check_correctness, clone_args,
         collect_environment, compiled, effective_baseline_mode, ensure_cuda,
         inputs_vary_across_seeds, invoke, make_seeded_input_fn, resolve_baseline_ms,
         rollup_all_correct, solution_correctness_on_gold_workloads, write_results,
@@ -37,7 +37,7 @@ try:
 except ImportError:
     from bench_utils import (
         DIRECT_BASELINE, OUTCOME_FAULTED, OUTCOME_NOT_ATTEMPTED, OUTCOME_OOM, OUTCOME_RAN,
-        all_verified, benchmark_solo, benchmark_paired, check_correctness, clone_args,
+        benchmark_solo, benchmark_paired, check_correctness, clone_args,
         collect_environment, compiled, effective_baseline_mode, ensure_cuda,
         inputs_vary_across_seeds, invoke, make_seeded_input_fn, resolve_baseline_ms,
         rollup_all_correct, solution_correctness_on_gold_workloads, write_results,
