@@ -1,17 +1,21 @@
 # Security Policy
 
-## Supported Versions
+## Supported versions
 
-Use this section to tell people about which versions of your project are
-currently being supported with security updates.
+The repository is being prepared for its initial release. No software versions
+have been released from this repository yet. Supported versions will be listed
+here when releases are available.
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 5.1.x   | :white_check_mark: |
-| 5.0.x   | :x:                |
-| 4.0.x   | :white_check_mark: |
-| < 4.0   | :x:                |
+## Reporting a vulnerability
 
-## Reporting a Vulnerability
+Report vulnerabilities privately to the project maintainer,
+[@matanor](https://github.com/matanor), at
+[MATANO@il.ibm.com](mailto:MATANO@il.ibm.com).
 
-To report a security issue, please email $VMTalias with a description of the issue, the steps you took to create the issue, affected versions, and if known, mitigations for the issue. Our vulnerability management team will acknowledge receiving your email within 3 working days. This project follows a 90 day disclosure timeline.
+Include a description of the issue, affected files or versions, reproduction
+steps, potential impact, and any known mitigations. Please keep vulnerability
+details out of public issues and pull requests until disclosure has been
+coordinated with the maintainer.
+
+The maintainer will coordinate investigation, remediation, and disclosure with
+the reporter.
