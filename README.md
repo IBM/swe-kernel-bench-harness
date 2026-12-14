@@ -1,78 +1,107 @@
-<!-- This should be the location of the title of the repository, normally the short name -->
-# repo-template
+# swe-kernel-bench-harness
 
-<!-- Build Status, is a great thing to have at the top of your repository, it shows that you take your CI/CD as first class citizens -->
-<!-- [![Build Status](https://travis-ci.org/jjasghar/ibm-cloud-cli.svg?branch=master)](https://travis-ci.org/jjasghar/ibm-cloud-cli) -->
+The SWE-KERNEL-BENCH harness measures GPU kernel implementations, checks their
+outputs and reports saved benchmark results. It provides the local runner and
+`skb` CLI. The package version is `0.1.0`.
 
-<!-- Not always needed, but a scope helps the user understand in a short sentance like below, why this repo exists -->
-## Scope
+Tasks and saved reference measurements are maintained in
+[IBM/swe-kernel-bench](https://github.com/IBM/swe-kernel-bench).
+Installation includes task package `0.1.1` from its pinned public Git revision.
 
-The purpose of this project is to provide a template for new open source repositories.
+## Installation and commands
 
-<!-- A more detailed Usage or detailed explaination of the repository here -->
-## Usage
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run
+from this repository:
 
-This repository contains some example best practices for open source repositories:
-
-* [LICENSE](LICENSE)
-* [README.md](README.md)
-* [CONTRIBUTING.md](CONTRIBUTING.md)
-* [MAINTAINERS.md](MAINTAINERS.md)
-* [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
-<!-- A Changelog allows you to track major changes and things that happen, https://github.com/github-changelog-generator/github-changelog-generator can help automate the process -->
-* [CHANGELOG.md](CHANGELOG.md)
-
-> These are optional
-
-<!-- The following are OPTIONAL, but strongly suggested to have in your repository. -->
-* [dco.yml](.github/dco.yml) - This enables DCO bot for you, please take a look https://github.com/probot/dco for more details.
-* [travis.yml](.travis.yml) - This is a example `.travis.yml`, please take a look https://docs.travis-ci.com/user/tutorial/ for more details.
-
-These may be copied into a new or existing project to make it easier for developers not on a project team to collaborate.
-
-<!-- A notes section is useful for anything that isn't covered in the Usage or Scope. Like what we have below. -->
-## Notes
-
-**NOTE: While this boilerplate project uses the Apache 2.0 license, when
-establishing a new repo using this template, please use the
-license that was approved for your project.**
-
-**NOTE: This repository has been configured with the [DCO bot](https://github.com/probot/dco).
-When you set up a new repository that uses the Apache license, you should
-use the DCO to manage contributions. The DCO bot will help enforce that.
-Please contact one of the IBM GH Org stewards.**
-
-<!-- Questions can be useful but optional, this gives you a place to say, "This is how to contact this project maintainers or create PRs -->
-If you have any questions or issues you can create a new [issue here][issues].
-
-Pull requests are very welcome! Make sure your patches are well tested.
-Ideally create a topic branch for every separate change you make. For
-example:
-
-1. Fork the repo
-2. Create your feature branch (`git checkout -b my-new-feature`)
-3. Commit your changes (`git commit -am 'Added some feature'`)
-4. Push to the branch (`git push origin my-new-feature`)
-5. Create new Pull Request
-
-## License
-
-All source files must include a Copyright and License header. The SPDX license header is 
-preferred because it can be easily scanned.
-
-If you would like to see the detailed LICENSE click [here](LICENSE).
-
-```text
-#
-# Copyright IBM Corp. {Year project was created} - {Current Year}
-# SPDX-License-Identifier: Apache-2.0
-#
+```bash
+uv venv --python 3.11
+uv pip install .
+uv run --no-project skb --help
 ```
-## Authors
 
-Optionally, you may include a list of authors, though this is redundant with the built-in
-GitHub list of contributors.
+Reporting needs no GPU. Timing commands require a supported NVIDIA GPU and the
+runtime libraries used by the selected task. Locate the installed task directory:
 
-- Author: New OpenSource IBMer <new-opensource-ibmer@ibm.com>
+```bash
+uv run --no-project python -c 'from swe_kernel_bench.entries import ENTRIES_DIR; print(ENTRIES_DIR)'
+```
 
-[issues]: https://github.com/IBM/repo-template/issues/new
+Use that directory and an existing task ID in place of `TASK_ID` below:
+
+```bash
+skb time-gold --tasks /path/to/tasks --task TASK_ID --results-dir /path/to/gold-results
+skb time-solution --tasks /path/to/tasks --task TASK_ID --solution /path/to/solution.py --results-dir /path/to/solution-results
+skb report /path/to/solution-results/results.json
+```
+
+A supplied solution defines `solution_impl` with the same signature as the task's
+source and target functions. Each job stages task helpers and worker modules and
+records `results.json`. Gold is timed against the source; solution evaluation
+compares the solution with gold in a paired run. Reporting uses the shared
+correctness and scoring rules.
+
+`skb check-layouts --help` describes the optional CPU check for tasks with declared
+output layouts. This checks output structure, without establishing numerical
+correctness or GPU performance.
+
+## Local GPU container environment
+
+Build the existing runtime image on an x86-64 Linux GPU host with Docker and
+the NVIDIA Container Toolkit:
+
+```bash
+docker build --platform linux/amd64 -t swe-kernel-bench-harness-env .
+docker run --rm -it --gpus all --mount type=bind,source=/path/to/swe-kernel-bench-harness,target=/harness,readonly --mount type=bind,source=/path/to/tasks,target=/tasks,readonly --mount type=bind,source=/path/to/results,target=/results swe-kernel-bench-harness-env
+```
+
+Inside the container:
+
+```bash
+uv pip install --python /opt/venv/bin/python /harness
+skb time-gold --tasks /tasks --task TASK_ID --results-dir /results
+```
+
+The image provides Python 3.11 and the existing CUDA-13 dependency ranges from
+`runtime_environment.py`. These ranges are not a frozen runtime lock. Reproducing
+saved measurements requires matching their recorded evaluator, GPU and runtime
+versions. This repository transfer supplies no new GPU qualification.
+
+CUTLASS DSL and its CUDA-13 libraries are obtained during the user's local build
+under [NVIDIA's license terms](https://docs.nvidia.com/cutlass/latest/media/docs/pythonDSL/quick_start.html).
+Redistribution of a prebuilt image containing those wheels requires separate
+clearance. The harness's Apache license does not relicense runtime dependencies.
+
+## Execution and timing limits
+
+The local runner executes staged code in a fresh process with a job timeout.
+Neither the runner nor this Docker setup provides a hardened sandbox for
+untrusted code. Use an environment suitable for the code you execute.
+
+The current CUDA-event protocol does not validate work launched on arbitrary
+private streams. Saved results marked as having unvalidated private-stream
+timings retain correctness and raw histories, while their performance is
+unavailable through shared scoring. The runner does not automatically establish
+that every implementation follows this timing protocol.
+
+## Tests
+
+From this repository, after installation:
+
+```bash
+uv pip install pytest numpy torch
+uv run --no-project python -m pytest --tb=short
+```
+
+The existing suite uses synthetic tasks and CPU tensors. It checks staging,
+result formats, correctness policies and CLI behavior without GPU measurements.
+Public CPU CI runs it on Python 3.11.
+
+## Licensing and contributing
+
+Harness software is licensed under [Apache-2.0](LICENSE); see [NOTICE](NOTICE).
+Tasks, upstream code and runtime dependencies retain their own licenses.
+
+Use the [issue tracker](https://github.com/IBM/swe-kernel-bench-harness/issues)
+for bugs and proposals. See [CONTRIBUTING.md](CONTRIBUTING.md),
+[MAINTAINERS.md](MAINTAINERS.md), [SECURITY.md](SECURITY.md) and
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for project policies.

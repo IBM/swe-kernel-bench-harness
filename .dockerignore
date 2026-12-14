@@ -1,0 +1,5 @@
+*
+!Dockerfile
+!src/
+!src/swe_kernel_bench_harness/
+!src/swe_kernel_bench_harness/runtime_environment.py
