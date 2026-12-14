@@ -21,7 +21,7 @@ from swe_kernel_bench_harness.benchmark_result import (
 from swe_kernel_bench_harness.bench_utils import all_verified, effective_baseline_mode
 from swe_kernel_bench_harness.gpu_runner import BenchmarkJob, GpuJobRunner, LocalCpuRunner
 from swe_kernel_bench_harness.harness_config import SOURCE_BASELINE
-from swe_kernel_bench.entries import TaskID, SOLUTIONS_DIRNAME
+from swe_kernel_bench.entries import TaskID
 from swe_kernel_bench.task_loader import Task
 
 
@@ -186,8 +186,7 @@ class HarnessCli:
             solution_file = results_file.parent / "solution.py"
             metadata_file = results_file.parent / "meta.yaml"
             metadata = {}
-            if (results_file.parent.parent.name == SOLUTIONS_DIRNAME
-                    and solution_file.exists() and metadata_file.exists()):
+            if metadata_file.is_file():
                 metadata = yaml.safe_load(metadata_file.read_text()) or {}
             exclusion_data = metadata.get("timing_exclusion")
             timing_exclusion = TimingExclusion.model_validate(exclusion_data) if exclusion_data is not None else None
