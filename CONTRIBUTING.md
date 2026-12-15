@@ -2,6 +2,10 @@
 
 We welcome focused contributions to the SWE-KERNEL-BENCH harness. Follow the
 installation and CPU test instructions in [README.md](README.md).
+[GitHub Actions](.github/workflows/test.yml) runs the CPU suite on every pull
+request and on pushes to `main`, using Python 3.11 and CPU PyTorch. Check that
+**CPU tests (Python 3.11)** passes for your pull request's latest commit; this
+check is required before merge.
 
 Use the [issue tracker](https://github.com/IBM/swe-kernel-bench-harness/issues)
 to discuss bugs and substantial changes. Report vulnerabilities privately as
@@ -14,8 +18,7 @@ described in [SECURITY.md](SECURITY.md).
 5. Open a [pull request](https://github.com/IBM/swe-kernel-bench-harness/pulls)
    describing the problem, change and validation.
 
-A maintainer reviews changes before merge. Public CPU CI uses Python 3.11;
-Travis execution also requires enabled integration and available build credits.
+A maintainer reviews changes before merge.
 
 ## Developer Certificate of Origin
 
