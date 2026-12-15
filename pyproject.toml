@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "GPU benchmark timing, correctness and result reporting"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["swe-kernel-bench @ git+https://github.com/IBM/swe-kernel-bench.git@08def7f115af6c3dcdd70cd7f0604a3bee552485", "pydantic>=2"]
+dependencies = ["swe-kernel-bench @ git+https://github.com/IBM/swe-kernel-bench.git@d3c2fb0179f9de8ab242b6b83eeb4da96a1797b1", "pydantic>=2"]
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 

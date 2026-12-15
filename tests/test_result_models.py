@@ -48,14 +48,14 @@ def test_solo_reader_can_measure_a_target_or_solution(tmp_path, implementation):
 
     evaluation = SoloEvaluation.load(result_path)
 
-    assert issubclass(benchmark_result.SoloRun, task_evaluation.SoloRun)
-    assert issubclass(benchmark_result.SoloWorkload, task_evaluation.SoloWorkload)
-    assert isinstance(evaluation.latest(), task_evaluation.SoloRun)
-    assert isinstance(evaluation.latest().workloads[0], task_evaluation.SoloWorkload)
+    assert benchmark_result.SoloRun is task_evaluation.SoloRun
+    assert benchmark_result.SoloWorkload is task_evaluation.SoloWorkload
+    assert type(evaluation.latest()) is task_evaluation.SoloRun
+    assert type(evaluation.latest().workloads[0]) is task_evaluation.SoloWorkload
     if implementation == "target":
         task_reference = task_evaluation.TaskEvaluation.load(result_path)
-        assert isinstance(evaluation.latest(), type(task_reference.latest()))
-        assert isinstance(evaluation.latest().workloads[0], type(task_reference.latest().workloads[0]))
+        assert type(evaluation.latest()) is type(task_reference.latest())
+        assert type(evaluation.latest().workloads[0]) is type(task_reference.latest().workloads[0])
         assert task_reference.model_dump_json(exclude_unset=True) == evaluation.model_dump_json(exclude_unset=True)
 
     assert evaluation.impl == implementation

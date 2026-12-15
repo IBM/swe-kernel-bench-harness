@@ -19,8 +19,7 @@ from typing import ClassVar, Literal, TypeVar
 from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
 from swe_kernel_bench.task_evaluation import (
-    MemoryStats as TaskMemoryStats, TimingStats as TaskTimingStats,
-    WorkloadBase, SoloWorkload as TaskSoloWorkload, RunBase, SoloRun as TaskSoloRun, TaskEvaluation,
+    MemoryStats, TimingStats, WorkloadBase, SoloWorkload, RunBase, SoloRun, TaskEvaluation,
 )
 
 from swe_kernel_bench_harness.bench_utils import (
@@ -38,34 +37,6 @@ from swe_kernel_bench_harness.harness_config import REPRODUCTION_THRESHOLD, SOUR
 
 
 TIMING_SIG_FIGS = 5
-
-
-class MemoryStats(TaskMemoryStats):
-    """Recorded peak-memory measurements, including undeclared diagnostics."""
-
-    model_config = ConfigDict(extra="allow")
-
-
-class TimingStats(TaskTimingStats):
-    """Recorded timing measurements, including undeclared diagnostics."""
-
-    model_config = ConfigDict(extra="allow")
-    memory: MemoryStats | None = None
-
-
-class SoloWorkload(TaskSoloWorkload):
-    """A solo workload whose complete stored record survives saving."""
-
-    model_config = ConfigDict(extra="allow")
-    source_baseline_stats: dict[str, TimingStats] = Field(default_factory=dict)
-    target_stats: TimingStats | None = None
-
-
-class SoloRun(TaskSoloRun):
-    """A solo run whose complete stored record survives saving."""
-
-    model_config = ConfigDict(extra="allow")
-    workloads: list[SoloWorkload] = Field(default_factory=list)
 
 
 def _round_sig(value: float, sig: int = TIMING_SIG_FIGS) -> float:
@@ -192,9 +163,6 @@ def source_option_spread_summary(workloads: Sequence[WorkloadBase]) -> SourceOpt
 class PairedWorkload(WorkloadBase):
     """Gold and solution workload row, from solution.json."""
 
-    model_config = ConfigDict(extra="allow")
-    source_baseline_stats: dict[str, TimingStats] = Field(default_factory=dict)
-
     target_ms: float | None = None
     solution_ms: float | None = None
     # Absent on historical measurements; a successful solo retry can otherwise hide a paired OOM.
@@ -204,10 +172,9 @@ class PairedWorkload(WorkloadBase):
     solution_passed: bool | None = False
     # Solution acceptance, distinct from each participant's numerical verdict.
     passed: bool | None = False
-    # Per impl, because the two are judged at their own tolerances: atol/rtol come from the output
-    # dtypes, and a solution may return a different dtype than the target. The inherited bare
-    # atol/rtol stay None on a paired row, while bare max_abs_error carries the worse of the two —
-    # declared here or they vanish on read, `extra="ignore"` being silent about it.
+    # Each implementation is judged at its own tolerance because its output dtype may differ.
+    # The inherited bare atol/rtol stay None on paired rows; bare max_abs_error carries the
+    # worse of the two participants' errors.
     target_max_abs_error: float | None = None
     target_mean_abs_error: float | None = None
     target_atol: float | None = None
@@ -240,7 +207,6 @@ class PairedWorkload(WorkloadBase):
 
 
 class PairedRun(RunBase):
-    model_config = ConfigDict(extra="allow")
     workloads: list[PairedWorkload] = Field(default_factory=list)
 
     def mean_solution_speedup(self, mode: str = SOURCE_BASELINE) -> float | None:
@@ -255,7 +221,7 @@ def target_speedup(workload: SoloWorkload | PairedWorkload,
 
 
 def _verified_target_speedup(workload: SoloWorkload | PairedWorkload, mode: str) -> float | None:
-    correct = workload.correct if isinstance(workload, TaskSoloWorkload) else workload.target_correct
+    correct = workload.correct if isinstance(workload, SoloWorkload) else workload.target_correct
     speedup = target_speedup(workload, mode)
     return speedup if correct is True and speedup and speedup > 0 else None
 
@@ -417,11 +383,11 @@ class SoloEvaluation(EvaluationBase):
     @staticmethod
     def _public_timing_stats(statistics: TimingStats) -> TimingStats:
         public_statistics = statistics.model_dump(
-            include=set(TaskTimingStats.model_fields) - {"error"}, exclude_unset=True,
+            include=set(TimingStats.model_fields) - {"error"}, exclude_unset=True,
         )
         if statistics.memory is not None:
             public_statistics["memory"] = statistics.memory.model_dump(
-                include=set(TaskMemoryStats.model_fields), exclude_unset=True,
+                include=set(MemoryStats.model_fields), exclude_unset=True,
             )
         return TimingStats.model_validate(public_statistics)
 
