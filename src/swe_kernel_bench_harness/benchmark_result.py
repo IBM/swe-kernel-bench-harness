@@ -283,10 +283,10 @@ def target_speedup_spread(run: SoloRun, mode: str = SOURCE_BASELINE) -> dict | N
 
 
 RunType = TypeVar("RunType", bound=RunBase)
-EvaluationType = TypeVar("EvaluationType", bound="EvaluationHistory")
+EvaluationType = TypeVar("EvaluationType", bound="EvaluationBase")
 
 
-class EvaluationHistory(BaseModel, Generic[RunType]):
+class EvaluationBase(BaseModel, Generic[RunType]):
     """Stored run history shared by solo and paired evaluations.
 
     Undeclared fields must survive loading and appending: diagnostics and provenance
@@ -388,7 +388,7 @@ class EvaluationHistory(BaseModel, Generic[RunType]):
         return evaluation_json_bytes(self)
 
 
-class SoloEvaluation(EvaluationHistory[SoloRun]):
+class SoloEvaluation(EvaluationBase[SoloRun]):
     """One optimized implementation benchmarked against source baselines."""
 
     PUBLIC_SOURCE_OPTIONS: ClassVar[set[str]] = {
@@ -517,7 +517,7 @@ class SoloEvaluation(EvaluationHistory[SoloRun]):
         return TaskEvaluation(entry=self.entry, impl="target", runs=[public_run])
 
 
-class PairedEvaluation(EvaluationHistory[PairedRun]):
+class PairedEvaluation(EvaluationBase[PairedRun]):
     """A solution.json file: paired target/solution runs."""
 
     _run_type = PairedRun
@@ -531,7 +531,7 @@ class PairedEvaluation(EvaluationHistory[PairedRun]):
         return cls.model_validate(data)
 
 
-def evaluation_json_bytes(evaluation: EvaluationHistory | TaskEvaluation | dict) -> bytes:
+def evaluation_json_bytes(evaluation: EvaluationBase | TaskEvaluation | dict) -> bytes:
     """Serialize a history at recording precision.
 
     Raw records are accepted for hashing selected historical artifacts, whose field
