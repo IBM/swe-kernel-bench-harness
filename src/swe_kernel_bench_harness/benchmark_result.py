@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import ClassVar, Generic, Literal, TypeVar, cast
+from typing import ClassVar, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
@@ -282,11 +282,10 @@ def target_speedup_spread(run: SoloRun, mode: str = SOURCE_BASELINE) -> dict | N
     return spread(_target_speedups(run, mode))
 
 
-RunType = TypeVar("RunType", bound=RunBase)
 EvaluationType = TypeVar("EvaluationType", bound="EvaluationBase")
 
 
-class EvaluationBase(BaseModel, Generic[RunType]):
+class EvaluationBase(BaseModel):
     """Stored run history shared by solo and paired evaluations.
 
     Undeclared fields must survive loading and appending: diagnostics and provenance
@@ -296,7 +295,7 @@ class EvaluationBase(BaseModel, Generic[RunType]):
     model_config = ConfigDict(extra="allow")
     entry: str
     impl: str
-    runs: list[RunType] = Field(default_factory=list)
+    runs: list[RunBase] = Field(default_factory=list)
     _run_type: ClassVar[type[RunBase]]
 
     @classmethod
@@ -307,12 +306,9 @@ class EvaluationBase(BaseModel, Generic[RunType]):
     def load(cls: type[EvaluationType], path: str | Path) -> EvaluationType:
         return cls.from_json_bytes(Path(path).read_bytes())
 
-    def latest(self) -> RunType | None:
-        return self.runs[-1] if self.runs else None
-
-    def add_run(self, run: RunType | dict) -> None:
+    def add_run(self, run: RunBase | dict) -> None:
         record = run.model_dump(exclude_unset=True) if isinstance(run, RunBase) else run
-        self.runs.append(cast(RunType, self._run_type.model_validate(_ensure_timestamp(record))))
+        self.runs.append(self._run_type.model_validate(_ensure_timestamp(record)))
 
     def add_driver_run(self, raw_result: dict, metadata: dict) -> None:
         """Append a driver's results.json with the caller's run metadata."""
@@ -388,8 +384,10 @@ class EvaluationBase(BaseModel, Generic[RunType]):
         return evaluation_json_bytes(self)
 
 
-class SoloEvaluation(EvaluationBase[SoloRun]):
+class SoloEvaluation(EvaluationBase):
     """One optimized implementation benchmarked against source baselines."""
+
+    runs: list[SoloRun] = Field(default_factory=list)
 
     PUBLIC_SOURCE_OPTIONS: ClassVar[set[str]] = {
         "direct", "eager", "compile_default", "compile_max_autotune",
@@ -517,10 +515,15 @@ class SoloEvaluation(EvaluationBase[SoloRun]):
         return TaskEvaluation(entry=self.entry, impl="target", runs=[public_run])
 
 
-class PairedEvaluation(EvaluationBase[PairedRun]):
+class PairedEvaluation(EvaluationBase):
     """A solution.json file: paired target/solution runs."""
 
+    runs: list[PairedRun] = Field(default_factory=list)
+
     _run_type = PairedRun
+
+    def latest(self) -> PairedRun | None:
+        return self.runs[-1] if self.runs else None
 
     @classmethod
     def load(cls, path: str | Path) -> PairedEvaluation:
