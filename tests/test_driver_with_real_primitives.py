@@ -19,7 +19,7 @@ import pytest
 from fake_torch import FakeOutOfMemoryError, refuse_memory, stub_driver_torch
 
 from swe_kernel_bench_harness import driver_utils as du
-from swe_kernel_bench_harness.node_driver_wrapper import BenchmarkConfig
+from swe_kernel_bench_harness.benchmark_config import BenchmarkConfig
 
 # One correctness trial, then a warmup and two measured iterations: enough that "refuses after the
 # correctness trial" and "refuses on the second input set" are expressible as call counts.

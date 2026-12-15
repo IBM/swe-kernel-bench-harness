@@ -40,6 +40,10 @@ records `results.json`. Gold is timed against the source; solution evaluation
 compares the solution with gold in a paired run. Reporting uses the shared
 correctness and scoring rules.
 
+Local and submitted jobs execute the same `benchmark_worker.py` with serialized
+`BenchmarkConfig`. The worker loads the staged task files directly; runner backends
+own staging, process launch and result retrieval.
+
 Programmatic callers use `SoloEvaluation` or `PairedEvaluation` to load, append
 and save benchmark histories. `add_driver_run(raw_result, metadata)` records a
 worker result, and `save(path)` writes it at the existing timing precision.
