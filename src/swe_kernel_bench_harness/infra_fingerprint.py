@@ -10,7 +10,7 @@ try:
 except ImportError:
     import output_layout
 
-_INFRA_FILES = ("bench_utils.py", "driver_utils.py", "node_driver_wrapper.py", "output_layout.py")
+_INFRA_FILES = ("bench_utils.py", "driver_utils.py", "benchmark_config.py", "benchmark_worker.py", "output_layout.py")
 
 
 def infra_files() -> tuple[Path, ...]:

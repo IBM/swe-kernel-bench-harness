@@ -26,7 +26,7 @@ from fake_torch import FakeOutOfMemoryError, stub_driver_torch
 
 from swe_kernel_bench_harness import bench_utils
 from swe_kernel_bench_harness import driver_utils as du
-from swe_kernel_bench_harness.node_driver_wrapper import BenchmarkConfig
+from swe_kernel_bench_harness.benchmark_config import BenchmarkConfig
 
 
 def _fake_stats(median_ms):
@@ -1454,42 +1454,34 @@ def test_compile_modes_narrowed_reach_time_source_baselines(tmp_path, monkeypatc
     assert seen["compile_modes"] == (("compile_default", None),)
 
 
-# --- CLI enforces --source-type for any timing run -------------------------------------------
-# The cluster has no config.py/metadata.yaml, so source_type crosses as a CLI arg; a timing run
-# without it would silently score a non-pytorch source as pytorch. _parse_args makes it mandatory
-# except for --correctness-only, which times nothing.
-
-def _parse_argv(monkeypatch, argv):
-    from swe_kernel_bench_harness import node_driver_wrapper
-    monkeypatch.setattr(node_driver_wrapper.sys, "argv", ["driver", *argv])
-    return node_driver_wrapper._parse_args()
-
-
-_MINIMAL_TIMING_ARGV = ["--entry", "owner_repo/123_0", "--impl", "target",
-                        "--results-dir", "/tmp/x", "--source-baseline", "compile_default"]
+@pytest.mark.parametrize("correctness_only,source_type", [(False, "triton"), (True, None)])
+def test_worker_config_preserves_source_type(tmp_path, correctness_only, source_type):
+    config = BenchmarkConfig(
+        entry_name="owner_repo/123_0", impl="target", quick=False,
+        results_dir=str(tmp_path), source_baseline="compile_default",
+        correctness_only=correctness_only, source_type=source_type,
+    )
+    config_file = tmp_path / "config.json"
+    config.save(config_file)
+    assert BenchmarkConfig.load(config_file) == config
 
 
-def test_parse_args_requires_source_type_for_a_timing_run(monkeypatch):
-    with pytest.raises(SystemExit):
-        _parse_argv(monkeypatch, _MINIMAL_TIMING_ARGV)
+def test_worker_config_requires_source_type_for_timing(tmp_path):
+    config_file = tmp_path / "config.json"
+    BenchmarkConfig(
+        entry_name="owner_repo/123_0", impl="target", quick=False,
+        results_dir=str(tmp_path), source_baseline="compile_default",
+    ).save(config_file)
+    with pytest.raises(ValueError, match="source_type is required"):
+        BenchmarkConfig.load(config_file)
 
 
-def test_parse_args_accepts_source_type_on_a_timing_run(monkeypatch):
-    config = _parse_argv(monkeypatch, [*_MINIMAL_TIMING_ARGV, "--source-type", "triton"])
-    assert config.source_type == "triton"
-
-
-def test_parse_args_correctness_only_may_omit_source_type(monkeypatch):
-    config = _parse_argv(monkeypatch, [*_MINIMAL_TIMING_ARGV, "--correctness-only"])
-    assert config.source_type is None
-    assert config.correctness_only is True
-
-
-def test_correctness_only_flag_runs_checks_without_timing(tmp_path, captured, monkeypatch):
-    config = _parse_argv(monkeypatch, [
-        *_MINIMAL_TIMING_ARGV, "--correctness-only", "--n-correctness", "2",
-    ])
-    config.results_dir = str(tmp_path)
+def test_correctness_only_config_runs_checks_without_timing(tmp_path, captured, monkeypatch):
+    config = BenchmarkConfig(
+        entry_name="owner_repo/123_0", impl="target", quick=False,
+        results_dir=str(tmp_path), source_baseline="compile_default",
+        correctness_only=True, n_correctness=2,
+    )
 
     def unexpected_timing(*args, **kwargs):
         pytest.fail("A correctness-only run must never enter a timing primitive")
@@ -1509,19 +1501,6 @@ def test_correctness_only_flag_runs_checks_without_timing(tmp_path, captured, mo
     assert row["correct"] is True
     assert row["n_correctness_trials"] == 2
     assert set(row) == CORRECTNESS_ONLY_ROW_KEYS
-
-
-def test_removed_check_only_flag_reports_the_replacement(monkeypatch, capsys):
-    # Supplying source_type makes this a valid timing command if the removed flag is ignored.
-    with pytest.raises(SystemExit) as failure:
-        _parse_argv(monkeypatch, [
-            *_MINIMAL_TIMING_ARGV, "--source-type", "triton", "--check-only",
-        ])
-
-    assert failure.value.code != 0
-    diagnostic = capsys.readouterr().err
-    assert "--check-only" in diagnostic
-    assert "--correctness-only" in diagnostic
 
 
 def test_failed_comparable_workload_blocks_gold_inference(tmp_path, captured, monkeypatch):

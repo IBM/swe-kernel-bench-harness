@@ -22,9 +22,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised only in torch-free t
 
 if TYPE_CHECKING:
     try:
-        from swe_kernel_bench_harness.node_driver_wrapper import BenchmarkConfig
+        from swe_kernel_bench_harness.benchmark_config import BenchmarkConfig
     except ImportError:
-        from node_driver_wrapper import BenchmarkConfig
+        from benchmark_config import BenchmarkConfig
 
 try:
     from swe_kernel_bench_harness.bench_utils import (
@@ -115,9 +115,7 @@ def _times_compile_baselines(config) -> bool:
 def _timing_kwargs(config) -> dict:
     """Map the run's BenchmarkConfig to the timing knobs the primitives take.
 
-    Passes the knobs explicitly rather than the whole config to keep bench_utils decoupled from
-    the config type: bench_utils <- driver_utils <- node_driver_wrapper(BenchmarkConfig), so
-    importing the config into the primitive would be circular.
+    Pass the primitive's timing values explicitly to keep it independent of driver configuration.
     """
     return dict(
         num_warmup=config.num_warmup,
@@ -309,48 +307,6 @@ def make_load_impl() -> Callable[[str], Callable]:
         mod = importlib.import_module(impl_name)
         return getattr(mod, func_name)
     return load_impl
-
-
-def _resolve_entry_dir(entry_name: str) -> Path:
-    """Locate the directory holding source/target/infra for this run.
-
-    Works for both registered entries and ad-hoc submissions (e.g. the extraction loop's
-    self-verify, which uploads a scratch workdir's files flat into the job dir):
-    1. a registered entry (local dev / installed package) whose dir has infra.py;
-    2. otherwise the current working dir — where a cluster job's uploaded files live flat
-       (cwd is on sys.path, so `import infra` resolves there).
-    Robust to the package being absent (cluster) or the name being unregistered (scratch)."""
-    try:
-        from swe_kernel_bench.entries import get_entry_dir
-        registered = get_entry_dir(entry_name)
-        if (registered / "infra.py").exists():
-            return registered
-    except (ImportError, ValueError):
-        pass
-    if (Path.cwd() / "infra.py").exists():
-        return Path.cwd()
-    raise FileNotFoundError(
-        f"Cannot locate entry files for '{entry_name}': no infra.py in the cwd ({Path.cwd()}) "
-        "and it is not a registered entry with infra.py. For a cluster job, the entry files "
-        "must be uploaded flat into the job directory.")
-
-
-def run_entry(config: BenchmarkConfig) -> None:
-    """Run the benchmark for a named entry. This is the single entry point for all drivers."""
-    entry_dir = _resolve_entry_dir(config.entry_name)
-
-    sys.path.insert(0, str(entry_dir))
-    infra = importlib.import_module("infra")
-
-    run_benchmark(
-        config=config,
-        entry_dir=entry_dir,
-        load_impl=make_load_impl(),
-        workloads=infra.FULL_WORKLOADS,
-        quick_workloads=getattr(infra, "QUICK_WORKLOADS", infra.FULL_WORKLOADS),
-        generate_inputs=infra.generate_inputs,
-        compile_modes=_resolve_compile_modes(config.source_compile_modes),
-    )
 
 
 def _free_cuda_cache() -> None:

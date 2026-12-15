@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import asdict, dataclass, replace
-import json
+from dataclasses import dataclass, replace
 from importlib.metadata import entry_points
 from pathlib import Path
 import shutil
@@ -13,7 +12,7 @@ import sys
 from tempfile import TemporaryDirectory
 from typing import ClassVar, Literal
 
-from swe_kernel_bench_harness.node_driver_wrapper import BenchmarkConfig
+from swe_kernel_bench_harness.benchmark_config import BenchmarkConfig
 from swe_kernel_bench_harness.harness_config import BENCHMARK_JOB_TIMEOUT_SECONDS
 from swe_kernel_bench.entries import TaskID
 from swe_kernel_bench.task_loader import Task
@@ -37,7 +36,7 @@ class BenchmarkJob:
         str(Path(output_layout.__file__) if filename == "output_layout.py" else Path(__file__).parent / filename)
         for filename in (
             "bench_utils.py", "infra_fingerprint.py", "driver_utils.py",
-            "node_driver_wrapper.py", "nvrtc_patch.py", "output_layout.py",
+            "benchmark_config.py", "benchmark_worker.py", "nvrtc_patch.py", "output_layout.py",
         )
     ]
 
@@ -50,7 +49,7 @@ class BenchmarkJob:
             if filepath.name != "__init__.py"
         ]
         code_files.extend(filepath for filepath in BenchmarkJob.shared_files if Path(filepath).exists())
-        return code_files, str(Path(__file__).parent / "node_driver_wrapper.py")
+        return code_files, str(Path(__file__).parent / "benchmark_worker.py")
 
     def code_files(self) -> list[Path]:
         if self.impl not in ("target", "solution"):
@@ -129,10 +128,9 @@ def _run_local_job(job: BenchmarkJob, config: BenchmarkConfig) -> Path:
     with TemporaryDirectory(prefix="skb-benchmark-") as temporary_directory:
         job_directory = Path(temporary_directory)
         job.stage_code(job_directory)
-        driver = job_directory / "local_driver.py"
-        shutil.copy2(Path(__file__).with_name("local_driver.py"), driver)
+        driver = job_directory / "benchmark_worker.py"
         config_file = job_directory / "config.json"
-        config_file.write_text(json.dumps(asdict(replace(config, results_dir=str(job_directory / "results")))))
+        replace(config, results_dir=str(job_directory / "results")).save(config_file)
         subprocess.run(
             [sys.executable, str(driver), str(config_file)], cwd=job_directory,
             check=True, timeout=BENCHMARK_JOB_TIMEOUT_SECONDS,

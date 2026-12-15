@@ -384,7 +384,7 @@ def test_time_rejects_missing_task(
 
 @pytest.mark.parametrize("job_error", [
     OSError("Python could not be launched"),
-    subprocess.TimeoutExpired("local_driver", 1),
+    subprocess.TimeoutExpired("benchmark_worker", 1),
 ])
 def test_time_reports_job_errors_with_failure_exit(
     task: Task, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,

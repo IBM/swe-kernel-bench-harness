@@ -7,7 +7,7 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from swe_kernel_bench_harness import bench_utils, driver_utils
-from swe_kernel_bench_harness.node_driver_wrapper import BenchmarkConfig
+from swe_kernel_bench_harness.benchmark_config import BenchmarkConfig
 from swe_kernel_bench.output_layout import OutputLayout
 
 

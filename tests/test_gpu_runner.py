@@ -13,7 +13,7 @@ import yaml
 from swe_kernel_bench import output_layout
 
 from swe_kernel_bench import Task, TaskRepo
-from swe_kernel_bench_harness.node_driver_wrapper import BenchmarkConfig
+from swe_kernel_bench_harness.benchmark_config import BenchmarkConfig
 from swe_kernel_bench_harness.gpu_runner import BenchmarkJob, GpuJobRunner, LocalGpuRunner
 import swe_kernel_bench_harness.gpu_runner as gpu_runner
 
@@ -66,7 +66,7 @@ def cpu_driver(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         import sys
 
         from swe_kernel_bench_harness.driver_utils import (
-            make_load_impl, _resolve_compile_modes, _resolve_entry_dir,
+            make_load_impl, _resolve_compile_modes,
         )
         from swe_kernel_bench_harness.bench_utils import write_results
 
@@ -98,13 +98,13 @@ def cpu_driver(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
                 environment={
                     "config": asdict(config), "pid": os.getpid(), "python": sys.executable,
                     "staged_dir": str(entry_dir),
-                    "registry_dir": str(_resolve_entry_dir(config.entry_name)),
                     "compile_modes": compile_modes,
                 },
             )
         """))
     monkeypatch.setattr(BenchmarkJob, "shared_files", [
-        str(driver_file), str(Path(gpu_runner.__file__).with_name("node_driver_wrapper.py")),
+        str(driver_file), str(Path(gpu_runner.__file__).with_name("benchmark_config.py")),
+        str(Path(gpu_runner.__file__).with_name("benchmark_worker.py")),
         str(Path(output_layout.__file__)),
     ])
     return driver_file
@@ -143,7 +143,6 @@ def test_local_runner_executes_staged_task_in_fresh_process(
     environment = result["environment"]
     assert environment["pid"] != os.getpid()
     assert environment["python"] == sys.executable
-    assert environment["registry_dir"] == environment["staged_dir"]
     assert not Path(environment["staged_dir"]).exists()
     config_results_directory = Path(environment["config"]["results_dir"])
     assert config_results_directory.resolve() == (Path(environment["staged_dir"]) / "results").resolve()
@@ -267,3 +266,30 @@ def test_local_runner_passes_source_baseline_skip_to_the_shared_driver(
 def test_runner_factory_defaults_to_local_without_an_installed_provider(monkeypatch):
     monkeypatch.setattr(gpu_runner, "entry_points", lambda **kwargs: ())
     assert isinstance(GpuJobRunner.create(), LocalGpuRunner)
+
+
+@pytest.mark.parametrize("transport", ["lsf", "rental"])
+def test_submitted_worker_uses_staged_code_and_transport_directories(
+    task: Task, cpu_driver: Path, tmp_path: Path, transport: str,
+):
+    job = BenchmarkJob(task, "target", tmp_path / "local_results", "direct", quick=True)
+    local_result = json.loads(LocalGpuRunner().run(job).read_text())
+    remote_directory = tmp_path / transport
+    code_directory = remote_directory / "code" if transport == "lsf" else remote_directory
+    data_directory = remote_directory / "data" if transport == "lsf" else remote_directory
+    code_directory.mkdir(parents=True)
+    data_directory.mkdir(parents=True, exist_ok=True)
+    job.stage_code(code_directory)
+    config = job.driver_config(Path("unused_results"))
+    config.save(data_directory / "config.json")
+    results_directory = remote_directory / "transport_results"
+    subprocess.run([
+        sys.executable, str(code_directory / "benchmark_worker.py"),
+        "--data-dir", str(data_directory), "--results-dir", str(results_directory), "config.json",
+    ], cwd=code_directory, check=True)
+    submitted_result = json.loads((results_directory / "results.json").read_text())
+    for key in ("status", "entry_name", "device", "all_correct", "benchmarks", "infra_fingerprint"):
+        assert submitted_result[key] == local_result[key]
+    assert submitted_result["environment"]["config"]["results_dir"] == str(results_directory)
+    assert submitted_result["environment"]["staged_dir"] == str(code_directory)
+    assert not (code_directory / "unused_results").exists()
